@@ -6,6 +6,7 @@ import mods.api.Mod;
 import openfl.display.DisplayObject;
 import openfl.display.DisplayObjectContainer;
 import openfl.display.MovieClip;
+import openfl.display.Stage;
 import openfl.events.Event;
 import settings.SettingsPopup;
 import stateMachine.mainStateMachine.TownState;
@@ -15,58 +16,71 @@ import town.TownStateMachine;
 /**
  * Main entry point for the Classic Settings mod.
  *
- * Dungeon Rampage doesn't have a direct "settings opened" event for mods,
- * so this class checks on every frame whether the settings menu has been opened.
- * When found, it hands the popup MovieClip over to SettingsReskinner to give it
- * the classic town wooden board, red ribbon header, and gold typography.
+ * Uses event-driven hooks on the popup layer (`Layer 105`) and `Event.RENDER`
+ * to reskin `SettingsPopup` without polling or visual flicker.
  */
 class Main extends Mod {
-	var context:Context;
+	static inline final POPUP_LAYER = 105;
+
+	var context:Null<Context>;
 	var facade:Null<DBFacade>;
+	var stage:Null<Stage>;
+	var popupLayer:Null<DisplayObjectContainer>;
+
+	var config:Null<ClassicSettingsConfig>;
 	var art:Null<SettingsReskinArt>;
 	var reskinner:Null<SettingsReskinner>;
 
-	// Keep track of clips and popup objects we've already reskinned so we don't repeat work
-	var reskinnedClips:Map<DisplayObject, Bool> = new Map();
-	var hookedPopups:Map<SettingsPopup, Bool> = new Map();
+	var activeClip:Null<MovieClip>;
+	var activePopup:Null<SettingsPopup>;
+	var activeScrollRoot:Null<DisplayObjectContainer>;
+
+	var renderScheduled:Bool = false;
+	var pendingFullApply:Bool = false;
 
 	override public function init(context:Context):Void {
 		this.context = context;
+		config = new ClassicSettingsConfig(context, onConfigChanged);
 	}
 
 	override public function ready(context:Context):Void {
 		facade = context.core.facade;
-		if (facade == null) return;
-
-		// Load art assets (wood board & red ribbon from the town SWF)
-		art = new SettingsReskinArt(facade);
-		reskinner = new SettingsReskinner(facade, art);
-
-		// Hook stage ADDED event in capture phase to catch SettingsPopup the instant it is added
-		var stage:Dynamic = context.overlay.stage;
-		if (stage == null && facade != null) stage = Reflect.field(facade, "stageRef");
-		if (stage != null) {
-			try {
-				stage.addEventListener(Event.ADDED, onDisplayObjectAdded, true);
-			} catch (eStage:Dynamic) {}
+		if (facade == null) {
+			return;
 		}
 
-		// Listen to each frame so we catch the moment the settings popup appears
-		context.overlay.addEventListener(Event.ENTER_FRAME, onFrame);
+		stage = facade.stageRef;
+		if (stage == null && context.overlay != null) {
+			stage = context.overlay.stage;
+		}
+
+		art = new SettingsReskinArt(facade, onArtReady, logWarn);
+		reskinner = new SettingsReskinner(facade, art, config, onListContentChanged);
+
+		if (facade.sceneGraphManager != null) {
+			popupLayer = facade.sceneGraphManager.getLayer(POPUP_LAYER);
+			if (popupLayer != null) {
+				popupLayer.addEventListener(Event.ADDED, onPopupLayerAdded);
+			}
+		}
+
 		context.log("Classic Settings mod loaded.");
 	}
 
 	override public function dispose():Void {
-		var stage:Dynamic = (context != null && context.overlay != null) ? context.overlay.stage : null;
-		if (stage == null && facade != null) stage = Reflect.field(facade, "stageRef");
-		if (stage != null) {
-			try {
-				stage.removeEventListener(Event.ADDED, onDisplayObjectAdded, true);
-			} catch (eStage:Dynamic) {}
+		if (renderScheduled && stage != null) {
+			stage.removeEventListener(Event.RENDER, onRenderPass);
 		}
-		if (context != null && context.overlay != null) {
-			context.overlay.removeEventListener(Event.ENTER_FRAME, onFrame);
+		renderScheduled = false;
+		pendingFullApply = false;
+
+		if (popupLayer != null) {
+			popupLayer.removeEventListener(Event.ADDED, onPopupLayerAdded);
+			popupLayer = null;
 		}
+
+		detachActivePopup();
+
 		if (reskinner != null) {
 			reskinner.destroy();
 			reskinner = null;
@@ -75,189 +89,181 @@ class Main extends Mod {
 			art.destroy();
 			art = null;
 		}
-		reskinnedClips.clear();
-		hookedPopups.clear();
+		if (config != null) {
+			config.dispose();
+			config = null;
+		}
+
+		stage = null;
 		facade = null;
+		context = null;
 	}
 
-	function onDisplayObjectAdded(event:Event):Void {
-		if (facade == null || reskinner == null || art == null || !art.townReady) return;
-		var targetMc:Null<MovieClip> = null;
-		try {
-			var target:Dynamic = event.target;
-			if (target != null && Std.isOfType(target, MovieClip)) {
-				var mc:MovieClip = cast target;
-				if (isSettingsPopupClip(mc) && !reskinnedClips.exists(mc)) {
-					targetMc = mc;
-					// Hide immediately so unskinned menu and white tabs do not flash before reskin
-					mc.visible = false;
-					var popupObj = findSettingsPopupObject();
-					if (reskinner.reskin(mc, popupObj)) {
-						reskinnedClips.set(mc, true);
-						if (popupObj != null) hookedPopups.set(popupObj, true);
-						reskinner.ensureColors(popupObj, mc);
-						context.log("Settings popup reskinned immediately on ADDED event.");
-					}
-					mc.visible = true;
-				}
-			}
-		} catch (e:Dynamic) {
-			if (targetMc != null) {
-				targetMc.visible = true;
-			}
-			if (context != null) {
-				context.log("Warning: Settings popup reskin encountered an exception, restored visibility: " + Std.string(e));
-			}
+	function detachActivePopup():Void {
+		if (activeClip != null) {
+			activeClip.removeEventListener(Event.REMOVED_FROM_STAGE, onPopupRemoved);
+			activeClip = null;
+		}
+		activePopup = null;
+		activeScrollRoot = null;
+		if (reskinner != null) {
+			reskinner.clearPopupState();
 		}
 	}
 
-	function onFrame(event:Event):Void {
-		// Wait until the town art assets are fully loaded and ready
-		if (facade == null || reskinner == null || art == null || !art.townReady) {
+	function onPopupLayerAdded(event:Event):Void {
+		var target = Std.downcast(event.target, DisplayObject);
+		if (target == null) {
 			return;
 		}
 
-		var topLayer:String = facade.menuNavigationController != null ? facade.menuNavigationController.getTopUILayer() : null;
-		if (topLayer != "SETTINGS_MENU" && topLayer != "SETTINGS_RESET_CONFIRM_POPUP") {
-			return;
-		}
-
-		// Look for an open settings popup that hasn't been reskinned yet, or whose list hasn't been hooked yet
-		var popupClip = findSettingsPopupClip();
-		var popupObj = findSettingsPopupObject();
-		if (popupClip != null) {
-			if (!reskinnedClips.exists(popupClip) || (popupObj != null && !hookedPopups.exists(popupObj))) {
-				if (reskinner.reskin(popupClip, popupObj)) {
-					reskinnedClips.set(popupClip, true);
-					if (popupObj != null) hookedPopups.set(popupObj, true);
-					reskinner.ensureColors(popupObj, popupClip);
-					popupClip.visible = true;
-					context.log("Settings popup fully reskinned and revealed.");
-				}
-			} else {
-				reskinner.ensureColors(popupObj, popupClip);
-				if (!popupClip.visible) {
-					popupClip.visible = true;
-				}
+		var mc = Std.downcast(target, MovieClip);
+		if (mc != null && isSettingsPopupClip(mc)) {
+			if (activeClip != null && activeClip != mc) {
+				detachActivePopup();
 			}
+			activeClip = mc;
+			activeClip.addEventListener(Event.REMOVED_FROM_STAGE, onPopupRemoved);
+			activePopup = resolveSettingsPopup(mc);
+			activeScrollRoot = Std.downcast(mc.getChildByName("panel_two_scroll_panel"), DisplayObjectContainer);
+			scheduleRender(true);
+			return;
+		}
+
+		if (activeClip == null) {
+			return;
+		}
+
+		if (activeScrollRoot == null) {
+			activeScrollRoot = Std.downcast(activeClip.getChildByName("panel_two_scroll_panel"), DisplayObjectContainer);
+		}
+		if (activeScrollRoot != null && (target == activeScrollRoot || target.parent == activeScrollRoot || activeScrollRoot.contains(target))) {
+			scheduleRender(false);
+		} else if (target.parent == activeClip && SettingsReskinner.isPanelTab(target.name)) {
+			scheduleRender(true);
+		}
+	}
+
+	function onPopupRemoved(_:Event):Void {
+		pendingFullApply = false;
+		detachActivePopup();
+	}
+
+	function onArtReady():Void {
+		if (reskinner != null) {
+			reskinner.bumpStyleEpoch();
+		}
+		if (activeClip != null && activeClip.stage != null) {
+			scheduleRender(true);
+		}
+	}
+
+	function onConfigChanged():Void {
+		if (reskinner != null) {
+			reskinner.bumpStyleEpoch();
+		}
+		if (activeClip != null && activeClip.stage != null) {
+			scheduleRender(true);
+		}
+	}
+
+	function onListContentChanged():Void {
+		if (activeClip != null && activeClip.stage != null) {
+			scheduleRender(false);
+		}
+	}
+
+	function scheduleRender(full:Bool):Void {
+		if (full) {
+			pendingFullApply = true;
+		}
+		if (stage == null) {
+			return;
+		}
+		if (!renderScheduled) {
+			renderScheduled = true;
+			stage.addEventListener(Event.RENDER, onRenderPass);
+		}
+		stage.invalidate();
+	}
+
+	function onRenderPass(_:Event):Void {
+		if (stage != null) {
+			stage.removeEventListener(Event.RENDER, onRenderPass);
+		}
+		renderScheduled = false;
+		var doFull = pendingFullApply;
+		pendingFullApply = false;
+
+		if (activeClip == null || activeClip.stage == null || reskinner == null) {
+			return;
+		}
+		if (activePopup == null) {
+			activePopup = resolveSettingsPopup(activeClip);
+		}
+		if (activeScrollRoot == null) {
+			activeScrollRoot = Std.downcast(activeClip.getChildByName("panel_two_scroll_panel"), DisplayObjectContainer);
+		}
+		reskinner.apply(activeClip, activePopup, doFull);
+	}
+
+	function logWarn(msg:String):Void {
+		if (context != null) {
+			context.log(msg);
 		}
 	}
 
 	/**
-	 * Locates the SettingsPopup logical object from the game's state machine.
-	 *
-	 * Having the logical SettingsPopup instance allows us to access structured
-	 * components like mTabs, mList, and mResetButton directly, rather than
-	 * having to guess display indices in the raw MovieClip.
+	 * Locates the logical SettingsPopup instance from the popup wrapper (`UIObject`)
+	 * or falls back to the game's state machine / HUD references.
 	 */
-	function findSettingsPopupObject():Null<SettingsPopup> {
-		if (facade == null) return null;
+	function resolveSettingsPopup(mc:MovieClip):Null<SettingsPopup> {
+		if (mc != null && mc.parent != null) {
+			var direct = Std.downcast(ASCompat.getProperty(mc.parent, "UIObject"), SettingsPopup);
+			if (direct != null) {
+				return direct;
+			}
+		}
+		if (facade == null) {
+			return null;
+		}
 
-		// 1. In town: check TownState -> TownStateMachine -> HomeState.mSettingsPopup
 		var state:Dynamic = facade.mainStateMachine != null ? facade.mainStateMachine.currentState : null;
 		if (state != null) {
-			if (Std.isOfType(state, HomeState)) {
-				var homeState:HomeState = cast state;
-				var p:Dynamic = @:privateAccess homeState.mSettingsPopup;
-				if (p != null) return cast p;
-			}
-
 			if (Std.isOfType(state, TownState)) {
 				var ts:TownState = cast state;
 				var tsm:TownStateMachine = ts.townStateMachine;
 				if (tsm != null) {
-					var sub:Dynamic = tsm.currentState;
-					if (sub != null && Std.isOfType(sub, HomeState)) {
-						var hs:HomeState = cast sub;
-						var p:Dynamic = @:privateAccess hs.mSettingsPopup;
-						if (p != null) return cast p;
+					var sub = Std.downcast(tsm.currentState, HomeState);
+					if (sub != null) {
+						var p = @:privateAccess sub.mSettingsPopup;
+						if (p != null) {
+							return p;
+						}
 					}
-					var hs2:HomeState = @:privateAccess tsm.mHomeState;
-					if (hs2 != null) {
-						var p:Dynamic = @:privateAccess hs2.mSettingsPopup;
-						if (p != null) return cast p;
-					}
-				}
-			}
-
-			// Reflection fallback for different build variations
-			var tsm:Dynamic = Reflect.getProperty(state, "townStateMachine");
-			if (tsm == null) tsm = Reflect.field(state, "mTownStateMachine");
-			if (tsm != null) {
-				var home:Dynamic = Reflect.getProperty(tsm, "currentState");
-				if (home == null) home = Reflect.field(tsm, "mHomeState");
-				if (home != null) {
-					var p:Dynamic = Reflect.field(home, "mSettingsPopup");
-					if (p != null && Std.isOfType(p, SettingsPopup)) {
-						return cast p;
+					var hs:Null<HomeState> = @:privateAccess tsm.mHomeState;
+					if (hs != null) {
+						var p = @:privateAccess hs.mSettingsPopup;
+						if (p != null) {
+							return p;
+						}
 					}
 				}
 			}
 		}
 
-		// 2. In dungeon / match: check the HUD reference
 		var hud:Dynamic = facade.hud;
 		if (hud != null) {
 			var p:Dynamic = Reflect.field(hud, "mSettingsPopup");
-			if (p != null && Std.isOfType(p, SettingsPopup)) {
-				return cast p;
+			var typed = Std.downcast(p, SettingsPopup);
+			if (typed != null) {
+				return typed;
 			}
 		}
 
 		return null;
 	}
 
-	/**
-	 * Finds the visual MovieClip of the settings popup.
-	 * First tries using the popup object reference, then falls back
-	 * to searching layer 105 (the game's UI popup layer).
-	 */
-	function findSettingsPopupClip():Null<MovieClip> {
-		if (facade == null) return null;
-
-		// Direct access via the popup object if available
-		var popupObj = findSettingsPopupObject();
-		if (popupObj != null) {
-			var clip:Null<MovieClip> = @:privateAccess popupObj.mPopup;
-			if (clip != null) return clip;
-		}
-
-		// Fallback: search the popup layer in the scene graph
-		var layer = facade.sceneGraphManager != null ? facade.sceneGraphManager.getLayer(105) : null;
-		if (layer != null) {
-			return searchForSettingsClip(layer);
-		}
-
-		return null;
-	}
-
-	/**
-	 * Recursively scans a container to find the MovieClip that matches
-	 * the unique structure of the Settings popup.
-	 */
-	function searchForSettingsClip(container:DisplayObjectContainer):Null<MovieClip> {
-		var i = 0;
-		while (i < container.numChildren) {
-			var child = container.getChildAt(i);
-			if (child != null && Std.isOfType(child, MovieClip)) {
-				var mc:MovieClip = cast child;
-				if (isSettingsPopupClip(mc)) {
-					return mc;
-				}
-				if (mc.numChildren > 0) {
-					var nested = searchForSettingsClip(mc);
-					if (nested != null) return nested;
-				}
-			}
-			i++;
-		}
-		return null;
-	}
-
-	/**
-	 * Verifies whether a MovieClip is indeed the settings popup by checking
-	 * for elements unique to this screen (the scroll panel or tab buttons).
-	 */
 	static function isSettingsPopupClip(mc:MovieClip):Bool {
 		return mc.getChildByName("panel_two_scroll_panel") != null || mc.getChildByName("panel_2") != null;
 	}
