@@ -2,10 +2,10 @@
   "id": "classic_settings",
   "name": "Classic Settings",
   "description": "Brings back the classic Dungeon Rampage wooden board, red ribbon, and customizable fantasy typography to Settings.",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "author": "MasterAlexS",
-  "api": "1.7.0",
+  "api": "1.7.1",
   "entry": "Main",
   "uses": ["extends"],
-  "drh": "16-20"
+  "drh": "16-21"
 }

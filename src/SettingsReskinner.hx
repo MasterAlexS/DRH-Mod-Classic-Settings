@@ -24,8 +24,8 @@ private typedef TextSnapshot = {
 
 /**
  * Transforms the in-game Settings popup into the classic Dungeon Rampage aesthetic,
- * supporting live customization, lossless vanilla restoration, DRH V20, DRH V21 `ModsTab`,
- * `ModSettings` / `OptionsMenu` section headers, and `ModSettingsOrganizer`.
+ * supporting live customization, lossless vanilla restoration, DRH V20, and DRH V21 `ModsTab` /
+ * `ModSettings` / `OptionsMenu` section headers.
  */
 class SettingsReskinner {
 	static inline final BASE_WIDTH = 1360.0;
@@ -176,12 +176,11 @@ class SettingsReskinner {
 			origPopupY = clip.y;
 		}
 
-		var on = config.enabled;
-		var wantWood = on && config.woodBoard && art.townReady;
-		var wantRibbon = on && config.redRibbon && art.townReady;
-		var wantColors = on && config.classicTypography;
-		var wantShadows = on && config.textShadows;
-		var wantStripeAlpha = on ? config.stripeAlpha() : 1.0;
+		var wantWood = config.woodBoard && art.townReady;
+		var wantRibbon = config.redRibbon && art.townReady;
+		var wantColors = config.classicTypography;
+		var wantShadows = config.textShadows;
+		var wantStripeAlpha = config.stripeAlpha();
 
 		if (fullChrome || lastChromeEpoch != styleEpoch) {
 			lastChromeEpoch = styleEpoch;
@@ -191,11 +190,11 @@ class SettingsReskinner {
 			applyPopupCentering(clip, wantWood, wantRibbon);
 
 			if (popup != null) {
-				styleCategoryTabs(@:privateAccess popup.mTabs, on, wantColors, wantShadows);
+				styleCategoryTabs(@:privateAccess popup.mTabs, wantColors, wantShadows);
 				styleResetButton(@:privateAccess popup.mResetButton, clip, wantColors, wantShadows);
 				hookTabsCallback(@:privateAccess popup.mTabs);
 			} else {
-				styleCategoryTabsFromClip(clip, on, wantColors, wantShadows);
+				styleCategoryTabsFromClip(clip, wantColors, wantShadows);
 				styleResetButtonFromClip(clip, wantColors, wantShadows);
 			}
 		} else if (popup != null) {
@@ -450,7 +449,7 @@ class SettingsReskinner {
 		}
 	}
 
-	function styleCategoryTabs(tabs:Null<SettingsCategoryTabs>, wantActiveTab:Bool, wantColors:Bool, wantShadows:Bool):Void {
+	function styleCategoryTabs(tabs:Null<SettingsCategoryTabs>, wantColors:Bool, wantShadows:Bool):Void {
 		if (tabs == null) {
 			return;
 		}
@@ -462,11 +461,11 @@ class SettingsReskinner {
 			if (selClip == null) {
 				selClip = Std.downcast(ASCompat.getProperty(btn.root, "selected"), DisplayObject);
 			}
-			stylePanelLabels(btn.root, selClip, wantActiveTab, wantColors, wantShadows, false);
+			stylePanelLabels(btn.root, selClip, wantColors, wantShadows, false);
 		}
 	}
 
-	function styleCategoryTabsFromClip(clip:MovieClip, wantActiveTab:Bool, wantColors:Bool, wantShadows:Bool):Void {
+	function styleCategoryTabsFromClip(clip:MovieClip, wantColors:Bool, wantShadows:Bool):Void {
 		var i = 0;
 		while (i < clip.numChildren) {
 			var child = clip.getChildAt(i);
@@ -474,14 +473,14 @@ class SettingsReskinner {
 				var doc = Std.downcast(child, DisplayObjectContainer);
 				if (doc != null) {
 					var selClip = Std.downcast(ASCompat.getProperty(doc, "selected"), DisplayObject);
-					stylePanelLabels(doc, selClip, wantActiveTab, wantColors, wantShadows, false);
+					stylePanelLabels(doc, selClip, wantColors, wantShadows, false);
 				}
 			}
 			i++;
 		}
 	}
 
-	function stylePanelLabels(container:DisplayObjectContainer, selClip:Null<DisplayObject>, wantActiveTab:Bool, wantColors:Bool, wantShadows:Bool, inSelected:Bool):Void {
+	function stylePanelLabels(container:DisplayObjectContainer, selClip:Null<DisplayObject>, wantColors:Bool, wantShadows:Bool, inSelected:Bool):Void {
 		var nowSelected = inSelected || (selClip != null && container == selClip);
 		var i = 0;
 		while (i < container.numChildren) {
@@ -491,9 +490,9 @@ class SettingsReskinner {
 				if (tf != null) {
 					var snap = ensureTextSnapshot(tf);
 					var targetColor = snap.color;
-					if (nowSelected && wantActiveTab) {
+					if (nowSelected) {
 						targetColor = config.activeTabStyle == "white" ? WHITE_COLOR : GOLD_COLOR;
-					} else if (!nowSelected && wantColors) {
+					} else if (wantColors) {
 						targetColor = GOLD_COLOR;
 					}
 					tf.textColor = targetColor;
@@ -501,7 +500,7 @@ class SettingsReskinner {
 				} else {
 					var nested = Std.downcast(child, DisplayObjectContainer);
 					if (nested != null) {
-						stylePanelLabels(nested, selClip, wantActiveTab, wantColors, wantShadows, nowSelected);
+						stylePanelLabels(nested, selClip, wantColors, wantShadows, nowSelected);
 					}
 				}
 			}
@@ -600,7 +599,7 @@ class SettingsReskinner {
 			return;
 		}
 
-		// Style non-SettingRow children (ModSettings, OptionsMenu, CONTROLS headers, ModSettingsOrganizer Bar/Group)
+		// Style non-SettingRow children (ModSettings, OptionsMenu, CONTROLS headers)
 		var canSkipFreshHeader = !wantColors && !wantShadows;
 		var i = 0;
 		while (i < scrollRoot.numChildren) {

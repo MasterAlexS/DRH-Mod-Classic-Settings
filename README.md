@@ -14,7 +14,6 @@ Brings the authentic pre-1.0 Dungeon Rampage look and feel to the settings scree
   - Values and the reset button in crisp white.
   - Soft, feathered drop shadows across all text for improved readability and that authentic retro comic feel.
 - **Customization (`Settings -> MODS -> Classic Settings`)**: All options apply live while the Settings menu is open:
-  - **Enabled**: Master ON/OFF switch to toggle the entire mod and restore the vanilla menu live. When enabled, all options below work independently.
   - **Wooden Board**: Toggle the classic town wooden board and corner `[X]` placement.
   - **Red Ribbon Banner**: Toggle the curved red ribbon behind the `SETTINGS` title.
   - **Classic Colors**: Toggle gold/parchment/white text coloring.

@@ -11,7 +11,6 @@ import mods.api.settings.Slider;
  * All options apply live while the Settings menu is open.
  */
 class ClassicSettingsConfig {
-	public var enabled:Bool = true;
 	public var woodBoard:Bool = true;
 	public var redRibbon:Bool = true;
 	public var classicTypography:Bool = true;
@@ -22,7 +21,6 @@ class ClassicSettingsConfig {
 	var onChanged:Null<Void->Void>;
 	var subs:Array<Subscription> = [];
 
-	var enabledFlag:Null<Flag>;
 	var woodBoardFlag:Null<Flag>;
 	var redRibbonFlag:Null<Flag>;
 	var classicTypographyFlag:Null<Flag>;
@@ -36,12 +34,6 @@ class ClassicSettingsConfig {
 	}
 
 	function register(context:Context):Void {
-		enabledFlag = context.settings.flag(
-			"enabled",
-			"Enabled",
-			"Turn Classic Settings on or restore vanilla UI.",
-			true
-		);
 		woodBoardFlag = context.settings.flag(
 			"wood_board",
 			"Wooden Board",
@@ -87,7 +79,6 @@ class ClassicSettingsConfig {
 			0
 		);
 
-		enabled = enabledFlag.value;
 		woodBoard = woodBoardFlag.value;
 		redRibbon = redRibbonFlag.value;
 		classicTypography = classicTypographyFlag.value;
@@ -95,10 +86,6 @@ class ClassicSettingsConfig {
 		activeTabStyle = normalizeTabStyle(activeTabChoice.value);
 		rowStripeOpacity = clampOpacity(rowStripeSlider.value);
 
-		subs.push(enabledFlag.onChange(function(val:Bool) {
-			enabled = val;
-			notifyChanged();
-		}));
 		subs.push(woodBoardFlag.onChange(function(val:Bool) {
 			woodBoard = val;
 			notifyChanged();
@@ -151,7 +138,6 @@ class ClassicSettingsConfig {
 		}
 		subs = [];
 		onChanged = null;
-		enabledFlag = null;
 		woodBoardFlag = null;
 		redRibbonFlag = null;
 		classicTypographyFlag = null;
