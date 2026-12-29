@@ -1,14 +1,13 @@
 package mods.classic_settings;
 
-import brain.assetRepository.AssetLoadingComponent;
-import brain.assetRepository.SwfAsset;
-import facade.DBFacade;
+import mods.api.Context;
 import openfl.display.DisplayObject;
 import openfl.display.MovieClip;
 import openfl.text.TextField;
 
 /**
- * Handles loading and extracting original art assets from the game's town SWF.
+ * Handles loading and extracting original art assets from the game's town SWF
+ * via Mod API 1.8.0 `context.art(...)`.
  *
  * Rather than shipping custom PNGs or duplicate art, this class taps directly
  * into `db_UI_town.swf` from the game's art repository. This gives us the genuine
@@ -18,61 +17,57 @@ import openfl.text.TextField;
 class SettingsReskinArt {
 	public static inline final TOWN_SWF = "Resources/Art2D/UI/db_UI_town.swf";
 
-	public var townReady(get, never):Bool;
+	public var townReady(default, null):Bool = false;
 
-	var loader:Null<AssetLoadingComponent>;
-	var townAsset:Null<SwfAsset>;
+	var context:Null<Context>;
+	var disposed:Bool = false;
 
-	public function new(facade:DBFacade, onReady:Void->Void = null, onError:String->Void = null) {
-		loader = new AssetLoadingComponent(facade);
-		loader.getSwfAsset(
-			DBFacade.buildFullDownloadPath(TOWN_SWF),
-			function(asset:SwfAsset) {
-				if (loader == null) {
-					return;
-				}
-				townAsset = asset;
-				if (onReady != null) {
-					onReady();
-				}
-			},
-			function() {
-				if (loader == null) {
-					return;
-				}
-				if (onError != null) {
-					onError("Failed to load " + TOWN_SWF + "; falling back to vanilla settings art.");
-				}
+	public function new(context:Context, onReady:Void->Void = null) {
+		this.context = context;
+		context.art(TOWN_SWF, "popup", function(clip:Null<MovieClip>) {
+			if (clip != null) {
+				clip.stop();
 			}
-		);
-	}
-
-	function get_townReady():Bool {
-		return townAsset != null;
-	}
-
-	/**
-	 * Creates an instance of the town popup symbol, which contains
-	 * the wooden board (`popup_base`) with its metallic borders and rivets.
-	 */
-	public function popup():Null<MovieClip> {
-		return townSymbol("popup");
+			if (disposed || clip == null) {
+				return;
+			}
+			townReady = true;
+			if (onReady != null) {
+				onReady();
+			}
+		});
 	}
 
 	/**
 	 * Extracts the wooden plank board (`popup_base`) and stops the discarded wrapper clip.
 	 */
-	public function woodBase():Null<DisplayObject> {
-		var p = popup();
-		if (p == null) {
-			return null;
+	public function loadWoodBase(ready:Null<DisplayObject>->Void):Void {
+		if (disposed || context == null) {
+			if (ready != null) {
+				ready(null);
+			}
+			return;
 		}
-		var base = p.getChildByName("popup_base");
-		if (base != null) {
-			p.removeChild(base);
-		}
-		p.stop();
-		return base;
+		context.art(TOWN_SWF, "popup", function(p:Null<MovieClip>) {
+			if (p == null) {
+				if (!disposed && ready != null) {
+					ready(null);
+				}
+				return;
+			}
+			if (disposed) {
+				p.stop();
+				return;
+			}
+			var base = p.getChildByName("popup_base");
+			if (base != null) {
+				p.removeChild(base);
+			}
+			p.stop();
+			if (ready != null) {
+				ready(base);
+			}
+		});
 	}
 
 	/**
@@ -82,61 +77,73 @@ class SettingsReskinArt {
 	 * so stretching it horizontally preserves the curved ends, falling back to the
 	 * generic popup banner when needed.
 	 */
-	public function banner():Null<DisplayObject> {
-		var train = townSymbol("UI_town_train");
-		if (train != null) {
-			for (i in 0...train.numChildren) {
-				var child = train.getChildAt(i);
-				if (child != null && child.width > 300 && child.width < 450 && child.height > 60 && child.height < 120) {
-					train.removeChild(child);
-					train.stop();
-					return child;
-				}
+	public function loadBanner(ready:Null<DisplayObject>->Void):Void {
+		if (disposed || context == null) {
+			if (ready != null) {
+				ready(null);
 			}
-			// Fallback: child index 6 is the ribbon's default depth in UI_town_train
-			if (train.numChildren > 6) {
-				var c6 = train.getChildAt(6);
-				if (c6 != null && !Std.isOfType(c6, TextField) && c6.width > 0 && c6.height > 0) {
-					train.removeChild(c6);
-					train.stop();
-					return c6;
-				}
-			}
-			train.stop();
+			return;
 		}
-
-		var p = popup();
-		if (p != null) {
-			var b = p.getChildByName("banner_title_label");
-			if (b != null) {
-				p.removeChild(b);
+		var ctx = context;
+		ctx.art(TOWN_SWF, "UI_town_train", function(train:Null<MovieClip>) {
+			if (disposed) {
+				if (train != null) {
+					train.stop();
+				}
+				return;
+			}
+			var ribbon:Null<DisplayObject> = null;
+			if (train != null) {
+				for (i in 0...train.numChildren) {
+					var child = train.getChildAt(i);
+					if (child != null && child.width > 300 && child.width < 450 && child.height > 60 && child.height < 120) {
+						train.removeChild(child);
+						ribbon = child;
+						break;
+					}
+				}
+				// Fallback: child index 6 is the ribbon's default depth in UI_town_train
+				if (ribbon == null && train.numChildren > 6) {
+					var c6 = train.getChildAt(6);
+					if (c6 != null && !Std.isOfType(c6, TextField) && c6.width > 0 && c6.height > 0) {
+						train.removeChild(c6);
+						ribbon = c6;
+					}
+				}
+				train.stop();
+			}
+			if (ribbon != null) {
+				if (ready != null) {
+					ready(ribbon);
+				}
+				return;
+			}
+			ctx.art(TOWN_SWF, "popup", function(p:Null<MovieClip>) {
+				if (p == null) {
+					if (!disposed && ready != null) {
+						ready(null);
+					}
+					return;
+				}
+				if (disposed) {
+					p.stop();
+					return;
+				}
+				var b = p.getChildByName("banner_title_label");
+				if (b != null) {
+					p.removeChild(b);
+				}
 				p.stop();
-				return b;
-			}
-			p.stop();
-		}
-		return null;
-	}
-
-	/**
-	 * Instantiates a raw MovieClip symbol from the loaded town SWF by its exported class name.
-	 */
-	public function townSymbol(name:String):Null<MovieClip> {
-		if (townAsset == null) {
-			return null;
-		}
-		var type:Dynamic = townAsset.getClass(name);
-		if (type == null) {
-			return null;
-		}
-		return Std.downcast(ASCompat.createInstance(type, []), MovieClip);
+				if (ready != null) {
+					ready(b);
+				}
+			});
+		});
 	}
 
 	public function destroy():Void {
-		if (loader != null) {
-			loader.destroy();
-			loader = null;
-		}
-		townAsset = null;
+		disposed = true;
+		townReady = false;
+		context = null;
 	}
 }

@@ -54,7 +54,7 @@ class Main extends Mod {
 			stage = context.overlay.stage;
 		}
 
-		art = new SettingsReskinArt(facade, onArtReady, logWarn);
+		art = new SettingsReskinArt(context, onArtReady);
 		reskinner = new SettingsReskinner(facade, art, config, onListContentChanged);
 
 		if (facade.sceneGraphManager != null) {
@@ -205,12 +205,6 @@ class Main extends Mod {
 			activeScrollRoot = Std.downcast(activeClip.getChildByName("panel_two_scroll_panel"), DisplayObjectContainer);
 		}
 		reskinner.apply(activeClip, activePopup, doFull);
-	}
-
-	function logWarn(msg:String):Void {
-		if (context != null) {
-			context.log(msg);
-		}
 	}
 
 	/**

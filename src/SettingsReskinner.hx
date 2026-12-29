@@ -42,8 +42,8 @@ class SettingsReskinner {
 	static inline final TITLE_Y = -147.0;
 	static inline final TITLE_HEIGHT = 160.0;
 
-	static inline final CLOSE_X = 1105.0;
-	static inline final CLOSE_Y = -75.0;
+	static inline final CLOSE_X = 1121.0;
+	static inline final CLOSE_Y = -79.5;
 
 	static inline final GOLD_COLOR = 0xFFCC00;
 	static inline final TAN_COLOR = 0xD4C4B0;
@@ -95,6 +95,8 @@ class SettingsReskinner {
 
 	var backdropCaptured:Bool = false;
 	var origBackdropChildren:Array<DisplayObject> = [];
+	var woodBaseLoading:Bool = false;
+	var bannerLoading:Bool = false;
 
 	var origPopupCaptured:Bool = false;
 	var origPopupX:Float = 0.0;
@@ -135,6 +137,8 @@ class SettingsReskinner {
 		lastChromeEpoch = -1;
 		backdropCaptured = false;
 		origBackdropChildren = [];
+		woodBaseLoading = false;
+		bannerLoading = false;
 		origPopupCaptured = false;
 		origTitleCaptured = false;
 		origTitleAlign = null;
@@ -227,24 +231,34 @@ class SettingsReskinner {
 
 		var base = clip.getChildByName(INJECTED_BASE_NAME);
 		if (wantWood) {
-			if (base == null) {
-				base = art.woodBase();
-				if (base != null) {
-					base.name = INJECTED_BASE_NAME;
-					base.scaleX = base.scaleY = 1.0;
-					if (base.width > 0) base.scaleX = BASE_WIDTH / base.width;
-					if (base.height > 0) base.scaleY = BASE_HEIGHT / base.height;
-					base.x = BASE_CENTER_X;
-					base.y = BASE_CENTER_Y;
-					if (Std.isOfType(base, DisplayObjectContainer)) {
-						var doc:DisplayObjectContainer = cast base;
+			if (base == null && !woodBaseLoading) {
+				woodBaseLoading = true;
+				var sync = true;
+				art.loadWoodBase(function(loaded:Null<DisplayObject>) {
+					woodBaseLoading = false;
+					if (loaded == null || clip != activeClip || clip.stage == null || !config.woodBoard || clip.getChildByName(INJECTED_BASE_NAME) != null) {
+						return;
+					}
+					loaded.name = INJECTED_BASE_NAME;
+					loaded.scaleX = loaded.scaleY = 1.0;
+					if (loaded.width > 0) loaded.scaleX = BASE_WIDTH / loaded.width;
+					if (loaded.height > 0) loaded.scaleY = BASE_HEIGHT / loaded.height;
+					loaded.x = BASE_CENTER_X;
+					loaded.y = BASE_CENTER_Y;
+					if (Std.isOfType(loaded, DisplayObjectContainer)) {
+						var doc:DisplayObjectContainer = cast loaded;
 						doc.mouseEnabled = true;
 						doc.mouseChildren = false;
 					}
-					clip.addChildAt(base, 0);
-				}
-			}
-			if (base != null) {
+					clip.addChildAt(loaded, 0);
+					loaded.visible = true;
+					if (!sync) {
+						applyCloseButton(clip, true);
+						applyPopupCentering(clip, true, config.redRibbon && art.townReady);
+					}
+				});
+				sync = false;
+			} else if (base != null) {
 				base.visible = true;
 			}
 		} else if (base != null) {
@@ -264,20 +278,32 @@ class SettingsReskinner {
 	function applyBannerAndTitle(clip:MovieClip, wantRibbon:Bool, wantColors:Bool, wantShadows:Bool):Void {
 		var banner = clip.getChildByName(INJECTED_BANNER_NAME);
 		if (wantRibbon) {
-			if (banner == null) {
-				banner = art.banner();
-				if (banner != null) {
-					banner.name = INJECTED_BANNER_NAME;
-					applyBannerScale(banner);
-					disableMouse(banner);
+			if (banner == null && !bannerLoading) {
+				bannerLoading = true;
+				var sync = true;
+				art.loadBanner(function(loaded:Null<DisplayObject>) {
+					bannerLoading = false;
+					if (loaded == null || clip != activeClip || clip.stage == null || !config.redRibbon || clip.getChildByName(INJECTED_BANNER_NAME) != null) {
+						return;
+					}
+					loaded.name = INJECTED_BANNER_NAME;
+					applyBannerScale(loaded);
+					disableMouse(loaded);
 					var title = clip.getChildByName("title_label");
 					if (title != null && title.parent == clip) {
-						clip.addChildAt(banner, clip.getChildIndex(title));
+						clip.addChildAt(loaded, clip.getChildIndex(title));
 					} else {
-						clip.addChild(banner);
+						clip.addChild(loaded);
 					}
-				}
-			} else {
+					if (!sync) {
+						applyPopupCentering(clip, config.woodBoard && art.townReady, true);
+						if (title != null && title.parent == clip) {
+							bringToTop(clip, title);
+						}
+					}
+				});
+				sync = false;
+			} else if (banner != null) {
 				applyBannerScale(banner);
 				disableMouse(banner);
 				banner.visible = true;
